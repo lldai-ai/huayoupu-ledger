@@ -9,6 +9,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import shutil
 import tarfile
 import time
@@ -31,9 +32,17 @@ def sha(data):
 def get(url):
     if args.offline:
         raise RuntimeError(f'Pinned input unavailable in offline cache: {url}')
+    headers = {'User-Agent': 'Huiming-Ledger-Build'}
+    # GitHub-hosted runners share egress IPs, so unauthenticated api.github.com
+    # calls (60/hour/IP) are often already exhausted by other jobs and fail
+    # with 403. GITHUB_TOKEN is auto-provided in Actions; with it the limit
+    # is 5000/hour. Only sent to api.github.com, never to model mirrors.
+    token = os.environ.get('GITHUB_TOKEN')
+    if token and 'api.github.com' in url:
+        headers['Authorization'] = f'Bearer {token}'
     for attempt in range(3):
         try:
-            request = urllib.request.Request(url, headers={'User-Agent': 'Huiming-Ledger-Build'})
+            request = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(request, timeout=90) as response:
                 return response.read()
         except Exception:
