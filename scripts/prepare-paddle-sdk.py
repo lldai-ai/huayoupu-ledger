@@ -5,11 +5,9 @@ Run scripts/prepare-ledger-build.py before Gradle.
 """
 from pathlib import Path
 import argparse
-import base64
 import hashlib
 import io
 import json
-import os
 import shutil
 import tarfile
 import time
@@ -32,17 +30,9 @@ def sha(data):
 def get(url):
     if args.offline:
         raise RuntimeError(f'Pinned input unavailable in offline cache: {url}')
-    headers = {'User-Agent': 'Huiming-Ledger-Build'}
-    # GitHub-hosted runners share egress IPs, so unauthenticated api.github.com
-    # calls (60/hour/IP) are often already exhausted by other jobs and fail
-    # with 403. GITHUB_TOKEN is auto-provided in Actions; with it the limit
-    # is 5000/hour. Only sent to api.github.com, never to model mirrors.
-    token = os.environ.get('GITHUB_TOKEN')
-    if token and 'api.github.com' in url:
-        headers['Authorization'] = f'Bearer {token}'
     for attempt in range(3):
         try:
-            request = urllib.request.Request(url, headers=headers)
+            request = urllib.request.Request(url, headers={'User-Agent': 'Huiming-Ledger-Build'})
             with urllib.request.urlopen(request, timeout=90) as response:
                 return response.read()
         except Exception:
@@ -60,8 +50,13 @@ for item in LOCK['sources']:
     if valid(path, item['sha256']):
         continue
     upstream = 'LICENSE' if item['path'] == 'LICENSE' else 'deploy/ppocr-android/ppocr-sdk/' + item['path']
-    api = f"https://api.github.com/repos/PaddlePaddle/PaddleOCR/contents/{upstream}?ref={LOCK['commit']}"
-    data = base64.b64decode(json.loads(get(api))['content'])
+    # Fetch raw file bytes directly. The Contents API is rate-limited to
+    # 60/hour per IP without auth, and GitHub-hosted runners share egress IPs,
+    # so the quota is often already exhausted by other jobs (HTTP 403). Raw
+    # file serving has no such quota for 29 small files, and the sha256 check
+    # below still pins the exact content.
+    raw = f"https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/{LOCK['commit']}/{upstream}"
+    data = get(raw)
     if sha(data) != item['sha256']:
         raise RuntimeError(f'Source checksum mismatch: {upstream}')
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -101,10 +96,11 @@ shutil.copyfile(WORK / 'sdk/LICENSE', licenses / 'PaddleOCR-Apache-2.0.txt')
 for notice in LOCK.get('notices', []):
     path = licenses / notice['file']
     if not valid(path, notice['sha256']):
-        # The git blob SHA pins the exact notice independently of release-tag movement.
-        repository = notice['url'].split('github.com/')[1].split('/blob/')[0]
-        api = f"https://api.github.com/repos/{repository}/git/blobs/{notice['gitBlobSha']}"
-        data = base64.b64decode(json.loads(get(api))['content'])
+        # Same raw-file route as sources: no Contents API, no rate-limit 403.
+        # The blob URL converts mechanically to its raw form; sha256 still
+        # pins the exact content (gitBlobSha in the lock file is untouched).
+        raw = notice['url'].replace('github.com/', 'raw.githubusercontent.com/', 1).replace('/blob/', '/', 1)
+        data = get(raw)
         if sha(data) != notice['sha256']:
             raise RuntimeError(f"Notice checksum mismatch: {notice['file']}")
         path.write_bytes(data)
