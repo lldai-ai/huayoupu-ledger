@@ -128,6 +128,8 @@
 - **用 fork 里的 GitHub Actions（`android.yml` 已有）**：不用装本机环境，推送即构建；缺点是每次改动都要等 runner、不适合高频调试；且签名步骤只在上游仓库生效，fork 构建出的是未签名 APK（可直接侧载安装，够用；要正式签名需另配 keystore secrets）。
 - 建议：本机装一套做日常开发验证；发版用的 arm64 release APK 走 fork 的 Actions（或本机打未签名包直接发用户装）。
 
+> 决定（2026-11-27）：走 fork 的 GitHub Actions 云端打包。本地 Gradle 构建因沙箱禁 Java TCP（daemon 握手失败）暂不可用；fork 的 Actions 已由用户在仓库页面启用。
+
 > 注意：本次研究未安装任何大型工具链（按任务要求先汇报再装）。装之前需用户/主 Agent 确认走哪条路。
 
 ## 5. 风险与真机验证项
